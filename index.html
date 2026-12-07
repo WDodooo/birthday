@@ -42,6 +42,7 @@ h1{font-weight:700;text-align:center;line-height:1.05;font-size:clamp(2.4rem,8vw
 .grid figure:hover{transform:rotate(-1.5deg) scale(1.03)}
 .grid img{width:100%;display:block;border-radius:14px}
 .grid figcaption{font-size:.8rem;text-align:center;padding-top:6px;color:var(--pink)}
+.grid figure{position:relative}.del{position:absolute;top:16px;right:16px;z-index:2;border:0;cursor:pointer;font:inherit;font-weight:600;font-size:.8rem;color:var(--hot);background:rgba(255,255,255,.92);height:34px;min-width:34px;padding:0 11px;border-radius:99px;box-shadow:0 4px 14px rgba(255,45,135,.35);transition:transform .2s var(--ease),background .2s,color .2s}.del:hover{transform:scale(1.1)}.del:active{transform:scale(.9)}.del.sure{background:var(--hot);color:#fff}
 .empty{text-align:center;padding:40px;color:var(--pink);font-weight:500}
 .card{background:rgba(255,255,255,.85);backdrop-filter:blur(10px);border-radius:28px;padding:22px;box-shadow:0 12px 34px rgba(255,45,135,.2);display:grid;gap:12px;max-width:560px;margin:0 auto 34px}
 input,textarea{font:inherit;color:var(--ink);padding:13px 18px;border:2px solid var(--blush);border-radius:18px;background:#fff;outline:0;transition:.2s;width:100%}
@@ -117,6 +118,8 @@ const SUPABASE_URL = "https://mbfwdnnphusouyoblkvn.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_qlCnBFZ-Z8uhI5CNRIVMPw_dcqwbWBD";
 /* ================================================= */
 
+/* Names (lowercase) that may delete ANY photo. Everyone else can delete only their own. */
+const ADMINS = ["timo"];
 const MAX = 50 * 1024 * 1024;
 const $ = s => document.querySelector(s);
 const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -166,6 +169,7 @@ function applyUser(){
   $("#login").style.display=user?"none":"grid";
   $("#hello").textContent=user?"Hi, "+user+" 💗":"";
   if(user)$("#wName").value=user;
+  renderGrid();
 }
 function login(){
   const n=$("#nameIn").value.trim();
@@ -195,7 +199,16 @@ function renderGrid(){
   photos.forEach(p=>{
     const f=document.createElement("figure"),i=document.createElement("img"),c=document.createElement("figcaption");
     i.src=p.url;i.alt="Photo of Maria";i.loading="lazy";c.textContent="by "+p.uploader;
-    f.append(i,c);f.onclick=()=>{$("#lb img").src=p.url;$("#lb").classList.add("show")};g.appendChild(f);
+    f.append(i,c);
+    if(user&&(p.uploader.toLowerCase()===user.toLowerCase()||ADMINS.includes(user.toLowerCase()))){
+      const d=document.createElement("button");d.className="del";d.textContent="✕";d.title="Delete photo";
+      d.onclick=e=>{e.stopPropagation();
+        if(d.classList.contains("sure")){delPhoto(p);return}
+        d.classList.add("sure");d.textContent="Delete?";
+        setTimeout(()=>{d.classList.remove("sure");d.textContent="✕"},3000)};
+      f.appendChild(d);
+    }
+    f.onclick=()=>{$("#lb img").src=p.url;$("#lb").classList.add("show")};g.appendChild(f);
   });
 }
 $("#lb").onclick=()=>$("#lb").classList.remove("show");
@@ -206,6 +219,14 @@ async function loadPhotos(){
   photos=data;renderGrid();renderBg();
 }
 
+async function delPhoto(p){
+  const m=p.url.split("/object/public/photos/")[1];
+  if(m){const x=await sb.storage.from("photos").remove([decodeURIComponent(m)]);if(x.error){showErr("Deleting file",x.error);return}}
+  const{data,error}=await sb.from("photos").delete().eq("id",p.id).select();
+  if(error){showErr("Deleting photo",error);return}
+  if(!data||!data.length){showErr("Deleting photo",new Error("not allowed. Run the delete SQL in Supabase (permission missing)"));return}
+  toast("Photo deleted 🗑️");loadPhotos();
+}
 /* upload */
 $("#up").onclick=()=>$("#file").click();
 $("#file").onchange=async e=>{
@@ -258,7 +279,7 @@ $("#send").onclick=async()=>{
 };
 
 /* live updates */
-sb.channel("live").on("postgres_changes",{event:"INSERT",schema:"public",table:"photos"},loadPhotos)
+sb.channel("live").on("postgres_changes",{event:"*",schema:"public",table:"photos"},loadPhotos)
   .on("postgres_changes",{event:"INSERT",schema:"public",table:"wishes"},loadWishes).subscribe();
 
 /* init */
